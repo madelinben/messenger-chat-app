@@ -50,10 +50,7 @@ type client struct {
 	room       int64
 	bucket     *ratelimit.Bucket
 	lastTyping time.Time
-	closeOnce  sync.Once
 }
-
-func (c *client) close() { c.closeOnce.Do(func() { close(c.send) }) }
 
 type Hub struct {
 	st    *store.Store
@@ -73,21 +70,25 @@ func (h *Hub) Serve(ctx context.Context, conn *websocket.Conn, userID int64, nam
 	defer cancel()
 	c := &client{conn: conn, userID: userID, name: name, send: make(chan []byte, 32), bucket: ratelimit.NewBucket(10, 5)}
 
-	go func() { // writer: the only goroutine that writes to the socket
-		for msg := range c.send {
-			wctx, wcancel := context.WithTimeout(ctx, 10*time.Second)
-			err := conn.Write(wctx, websocket.MessageText, msg)
-			wcancel()
-			if err != nil {
-				cancel()
+	// The writer is the only goroutine that writes to the socket. `send` is never closed (other goroutines
+	// may still be broadcasting into it): the writer stops when the context ends instead.
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
 				return
+			case msg := <-c.send:
+				wctx, wcancel := context.WithTimeout(ctx, 10*time.Second)
+				err := conn.Write(wctx, websocket.MessageText, msg)
+				wcancel()
+				if err != nil {
+					cancel()
+					return
+				}
 			}
 		}
 	}()
-	defer func() {
-		h.leave(c)
-		c.close()
-	}()
+	defer h.leave(c)
 
 	for {
 		_, data, err := conn.Read(ctx)
