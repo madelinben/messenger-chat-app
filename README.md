@@ -1,66 +1,61 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Messenger chat app
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+A small, complete real-time chat: accounts, rooms, and persistent two-way WebSocket messaging. A Go server and a TypeScript browser client. It is a test bed for ideas that get reused in bigger projects, so it stays small and readable.
 
-## About Laravel
+(Earlier versions were a Vue and Laravel app: that code is kept on the `legacy-laravel` branch.)
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+## What it does
+- Create an account and sign in (session in an `HttpOnly` cookie).
+- Rooms: a default `general` room, create more.
+- Live messages to everyone in the room, who is online, a typing hint.
+- Messages are saved; joining a room shows the last 50.
+- The browser reconnects by itself (1 s, 2 s, 4 s ... up to 15 s), shows a banner, and replays history after reconnecting.
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+## Run it
+```bash
+# 1. server (Go 1.22+; the module asks for a newer toolchain and Go downloads it)
+cd server
+export JWT_SECRET="$(openssl rand -base64 32)"
+go run .                       # http://localhost:8080 (API and WebSocket)
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+# 2. client in development (hot reload on :5173, proxies /api and /ws to :8080)
+cd client && pnpm install && pnpm dev
 
-## Learning Laravel
+# or: one process serving the built client
+cd client && pnpm build && cd ../server && CLIENT_DIR=../client/dist JWT_SECRET=... go run .
+```
+Settings are environment variables: see `.env.example`.
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+## Tests
+```bash
+cd server && go test -race ./...          # API, WebSocket, store, auth, limits
+cd client && pnpm test && pnpm ts-check   # reconnect logic and protocol
+```
+The server tests open real HTTP and WebSocket connections against an in-memory database: sign-up and login rules, delivery to several users, saved history, presence and typing, message size and rate limits, bad tokens (garbage, unsigned, wrong key), foreign origins and cross-site posts.
 
-You may also try the [Laravel Bootcamp](https://bootcamp.laravel.com), where you will be guided through building a modern Laravel application from scratch.
+## How it works
+```
+browser ──HTTP──▶ /api/register /login /logout /me /rooms
+browser ◀─WebSocket─▶ /ws   (needs the session cookie; origin checked)
+```
+Messages are JSON `{type, ...}`.
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains over 2000 video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+| Browser sends | Server sends |
+|---|---|
+| `{"type":"join","room":1}` | `{"type":"history","room":1,"messages":[...]}`, then `presence` to the room |
+| `{"type":"message","room":1,"body":"hi"}` | `{"type":"message","id":7,"user":"alice","body":"hi","ts":"..."}` to everyone in the room |
+| `{"type":"typing","room":1}` | `{"type":"typing","user":"alice"}` to the others |
+| `{"type":"leave"}` | `presence` to the room |
+| (any bad input) | `{"type":"error","code":"invalid_message","message":"..."}` |
 
-## Laravel Sponsors
+Layout: `server/internal/{store,auth,hub,httpapi,ratelimit}` and `client/src/{main,socket,api,protocol}.ts`.
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the Laravel [Patreon page](https://patreon.com/taylorotwell).
+## Security notes
+- Passwords: bcrypt. Sessions: JWT (HS256) in an `HttpOnly`, `SameSite=Lax` cookie, only HS256 accepted, issuer and expiry required.
+- Login and sign-up are rate limited per address; a missing user costs the same time as a wrong password.
+- WebSocket origin check; browser requests that change data from another origin are refused (CSRF); JSON content type required.
+- Message text is only ever put on the page as text, never as HTML. Messages are capped at 2000 characters and frames at 8 KB; each connection is rate limited.
+- Strict `Content-Security-Policy` and other headers; API responses are not cached.
 
-### Premium Partners
-
-- **[Vehikl](https://vehikl.com/)**
-- **[Tighten Co.](https://tighten.co)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Cubet Techno Labs](https://cubettech.com)**
-- **[Cyber-Duck](https://cyber-duck.co.uk)**
-- **[Many](https://www.many.co.uk)**
-- **[Webdock, Fast VPS Hosting](https://www.webdock.io/en)**
-- **[DevSquad](https://devsquad.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel/)**
-- **[OP.GG](https://op.gg)**
-- **[WebReinvent](https://webreinvent.com/?utm_source=laravel&utm_medium=github&utm_campaign=patreon-sponsors)**
-- **[Lendio](https://lendio.com)**
-
-## Contributing
-
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
-
-## Code of Conduct
-
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
-
-## Security Vulnerabilities
-
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
-
-## License
-
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+## Limits (it is a demo)
+One server process (the room list lives in memory; SQLite holds the data). No password reset, email or private messages. To scale out you would move presence to a shared store such as Redis and put a load balancer with sticky sessions in front. Deploy behind HTTPS and set `SECURE_COOKIE=1`.
